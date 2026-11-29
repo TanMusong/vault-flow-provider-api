@@ -9,6 +9,8 @@
  * dynamically at runtime by the server's provider registry.
  */
 
+import type { Browser, BrowserContext, Page, Response, Cookie } from 'playwright-core';
+
 // ─── Enums ───
 
 /**
@@ -216,6 +218,18 @@ export interface TaskErrorResult {
   message: string;
 }
 
+// ─── Browser Types ───
+
+/**
+ * Playwright browser types re-exported for provider convenience.
+ *
+ * The Vault Flow core owns the single Playwright browser instance and hands
+ * out isolated {@link BrowserContext}s via {@link ProviderContext.getBrowserContext}.
+ * Providers receive live objects from the core — they must NOT install or
+ * launch any browser engine themselves.
+ */
+export type { Browser, BrowserContext, Page, Response, Cookie };
+
 // ─── Provider Context ───
 
 /**
@@ -247,6 +261,23 @@ export interface ProviderContext {
 
   /** App version */
   version: string;
+
+  /**
+   * Get the persistent Playwright BrowserContext for `key`, creating it on first use.
+   *
+   * The core guarantees a single browser process; different keys map to isolated
+   * BrowserContexts (separate cookies / localStorage) so providers never share state.
+   * Context data is persisted across runs by the core, keeping the login state alive.
+   *
+   * Rules for providers:
+   * - Pass a stable key (recommended: `ctx.taskId`).
+   * - Only open/close `Page`s on the context; never call `context.close()` or
+   *   launch/close any browser — the core owns their lifecycle.
+   *
+   * @param key - Provider-defined identity for the desired BrowserContext
+   * @returns The BrowserContext bound to `key`
+   */
+  getBrowserContext(key: string): Promise<BrowserContext>;
 
   /**
    * Save the entire task config to the database.

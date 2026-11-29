@@ -1,6 +1,6 @@
 {
   "name": "@vault-flow/provider-api",
-  "version": "1.0.6",
+  "version": "1.0.7",
   "author": "TanMusong",
   "description": "TypeScript type definitions for vault-flow provider development",
   "repository": {
@@ -15,6 +15,9 @@
   "scripts": {
     "build": "tsc",
     "dev": "tsc --watch"
+  },
+  "dependencies": {
+    "playwright-core": "^1.65.1"
   },
   "devDependencies": {
     "typescript": "^6.0.3",

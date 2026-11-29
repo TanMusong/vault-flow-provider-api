@@ -234,6 +234,8 @@ export default createMyProvider;
 | `downloadDir` | Global download directory path |
 | `locale` | Current app locale (e.g. "zh-CN") for localized messages |
 | `version` | App version |
+| `getBrowserContext(key)` | Get the persistent Playwright `BrowserContext` for `key` (created on first use) |
+| `saveConfig(config)` | Save the entire task config to the database |
 | `addDownloadRecord(data)` | Add a download record |
 | `updateDownloadRecord(id, data)` | Update a download record |
 | `emitDownloadProgress(id, files)` | Emit download progress event |
@@ -243,6 +245,27 @@ export default createMyProvider;
 | `addLog(level, msg)` | Add a log entry |
 | `fs` | File system utilities |
 | `path` | Path utilities |
+
+### Browser Access
+
+Providers do **not** launch their own browsers. The Vault Flow core owns a single
+Playwright browser process and hands out isolated `BrowserContext`s:
+
+```typescript
+const context = await ctx.getBrowserContext(ctx.taskId); // key: use ctx.taskId
+const page = await context.newPage();
+// ... use page (Playwright API) ...
+await page.close(); // close pages you open
+// never call context.close() or launch/close a browser — the core owns them
+```
+
+- `key` identifies the context; the same key always maps to the same context.
+  Recommended: `ctx.taskId` (one context per task).
+- The core isolates providers from each other (keys are namespaced per site), so
+  cookies / localStorage never leak between providers.
+- Cookies and other context data are persisted across runs, keeping login state.
+- Playwright types (`BrowserContext`, `Page`, `Response`, `Cookie`) are re-exported
+  from this package.
 
 ### ProviderStorage
 
