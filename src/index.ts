@@ -218,6 +218,35 @@ export interface TaskErrorResult {
   message: string;
 }
 
+// ─── QR Code Types ───
+
+/**
+ * QR code payload returned by {@link VaultProvider.getQrcode}.
+ */
+export interface QrcodeResult {
+  /** Operation succeeded */
+  success: true;
+  /** QR code image as a data URL (e.g. "data:image/png;base64,...") */
+  image: string;
+}
+
+/**
+ * QR scan status reported by {@link ProviderContext.emitQrcodeScanResult}.
+ */
+export type QrcodeScanStatus = 'scanned' | 'succeeded' | 'failed';
+
+/**
+ * QR scan progress/result pushed by the provider.
+ */
+export interface QrcodeScanResult {
+  /** Scan status */
+  status: QrcodeScanStatus;
+  /** Logged-in cookie string — only present when status is 'succeeded' */
+  cookies?: string;
+  /** Error message — only present when status is 'failed' */
+  message?: string;
+}
+
 // ─── Browser Types ───
 
 /**
@@ -312,6 +341,22 @@ export interface ProviderContext {
    * @param total - Total number of items
    */
   emitTaskProgress(processed: number, total: number): void;
+
+  /**
+   * Push a refreshed QR code image to the UI (provider-initiated refresh).
+   * Call this when the provider replaces the current login QR code — e.g. the
+   * previous code expired and the login page produced a new one.
+   * @param image - New QR code image as a data URL (e.g. "data:image/png;base64,...")
+   */
+  emitQrcodeUpdate(image: string): void;
+
+  /**
+   * Report QR scan progress/result to the UI.
+   * Emit `scanned` once when the code is scanned but not yet confirmed,
+   * then exactly one terminal state (`succeeded` with cookies, or `failed`).
+   * @param result - Scan progress/result
+   */
+  emitQrcodeScanResult(result: QrcodeScanResult): void;
 
   /**
    * Check if a content has been successfully downloaded.
@@ -413,6 +458,29 @@ export interface VaultProvider {
    * @returns Success or error — error prevents config from being saved
    */
   onTaskConfigUpdate(ctx: ProviderContext, taskId: string): Promise<DeleteTaskResult | TaskErrorResult>;
+
+  /**
+   * Generate a login QR code for a `cookies` config field whose manifest entry
+   * has `qrcode: true`. Called when the user clicks the QR button in the UI.
+   *
+   * Implementations should start a background scan session and report progress
+   * via {@link ProviderContext.emitQrcodeScanResult} / push refreshed codes via
+   * {@link ProviderContext.emitQrcodeUpdate} until the session ends
+   * (success / failure / {@link VaultProvider.cancelQrcode}).
+   *
+   * @param ctx - Provider context. `ctx.taskId` correlates this QR session.
+   * @returns The QR code image on success, or error
+   */
+  getQrcode?(ctx: ProviderContext): Promise<QrcodeResult | TaskErrorResult>;
+
+  /**
+   * Cancel an ongoing QR code session started by {@link VaultProvider.getQrcode}.
+   * Called when the user dismisses the QR UI. Stop background polling / close
+   * any pages opened for the session. Must be safe to call when no session is active.
+   * @param ctx - Provider context
+   * @returns Success or error
+   */
+  cancelQrcode?(ctx: ProviderContext): Promise<DeleteTaskResult | TaskErrorResult>;
 }
 
 // ─── Provider Definition ───

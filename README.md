@@ -27,12 +27,22 @@ import type {
 import { TaskState, DownloadStatus } from '@vault-flow/provider-api';
 
 class MyProvider implements VaultProvider {
+  // addTask doubles as the login-verification hook: the core calls it before
+  // creating a task and again when the user re-logs in on a login-expired task.
   async addTask(ctx: ProviderContext): Promise<AddTaskResult | TaskErrorResult> {
-    const cookies = ctx.config.cookies as string;
-    if (!cookies) {
-      return { success: false, message: 'Cookies are required' };
+    const taskName = (ctx.config.taskName as string) || '';
+    if (!taskName) {
+      return { success: false, message: 'Task name is required' };
     }
-    return { success: true, name: 'username' };
+    const context = await ctx.getBrowserContext(ctx.taskId);
+    const page = await context.newPage();
+    try {
+      const loggedIn = await this.checkLogin(page); // provider-specific
+      if (!loggedIn) return { success: false, message: 'Please log in first' };
+    } finally {
+      await page.close();
+    }
+    return { success: true, name: taskName };
   }
 
   async deleteTask(ctx: ProviderContext, taskId: string): Promise<DeleteTaskResult | TaskErrorResult> {
@@ -111,7 +121,8 @@ The manifest file is required and must be placed in the provider's project root.
     {
       "key": "cookies",
       "name": { "zh-CN": "Cookie", "en-US": "Cookie" },
-      "type": "textarea",
+      "type": "cookies",
+      "qrcode": true,
       "placeholder": { "zh-CN": "请粘贴 Cookie", "en-US": "Paste your cookies" }
     },
     {
@@ -169,6 +180,20 @@ The manifest file is required and must be placed in the provider's project root.
 | `number` | Number input | `default` |
 | `checkbox` | Toggle switch | `default`, `on: ConfigItem[]`, `off: ConfigItem[]` |
 | `select` | Dropdown select | `default`, `values: { key: string, name: LocalizedString }[]` |
+| `cookies` | Login cookies input (rendered as a password field, optionally with a QR button). Shown in the login areas (new-task login section / task "登录" dialog), **not** in the task config form | `default`, `placeholder`, `qrcode: boolean` |
+
+When `qrcode` is `true` on a `cookies` field, the login UI shows a QR button
+next to the input. Clicking it triggers the provider's
+`getQrcode` session (see [QR Code Login](#qr-code-login)) so the user can log in
+by scanning with the platform's mobile app instead of pasting cookies.
+
+**Login state lives in the `BrowserContext`, never in config.** A `cookies`
+field is metadata for the login UI only: the entered/QR-captured cookies are
+written into the task's persistent `BrowserContext` (via `cookieDomains` from
+the manifest) and are not stored in `ctx.config`. If the login state is lost
+(uninstall, browser change, expiry), `executeTask` must report
+`TaskState.LoginExpired` — the core then stops scheduling the task until the
+user logs in again.
 
 ### Default Export
 
@@ -187,7 +212,7 @@ export default createMyProvider;
 |-------|-------------|
 | `Error = 0` | Task execution failed |
 | `Success = 1` | Task completed successfully |
-| `LoginExpired = 2` | Login session expired |
+| `LoginExpired = 2` | Login session expired — the core stops the task's schedule (like paused) until the user re-logs in |
 
 ### DownloadStatus
 
@@ -219,17 +244,19 @@ export default createMyProvider;
 
 | Method | Description | Return Type |
 |--------|-------------|-------------|
-| `addTask(ctx)` | Validate task creation (cookies/credentials) | `AddTaskResult \| TaskErrorResult` |
+| `addTask(ctx)` | Verify the login state (login-verification hook) and validate the task name | `AddTaskResult \| TaskErrorResult` |
 | `deleteTask(ctx, taskId)` | Clean up on task deletion | `DeleteTaskResult \| TaskErrorResult` |
 | `executeTask(ctx)` | Execute the download task | `ExecuteTaskResult` |
 | `onTaskConfigUpdate(ctx, taskId)` | React to config changes from user | `DeleteTaskResult \| TaskErrorResult` |
+| `getQrcode(ctx)` *(optional)* | Start a QR login session for a `cookies` field with `qrcode: true` | `QrcodeResult \| TaskErrorResult` |
+| `cancelQrcode(ctx)` *(optional)* | Cancel the ongoing QR login session | `DeleteTaskResult \| TaskErrorResult` |
 
 ### ProviderContext
 
 | Property/Method | Description |
 |-----------------|-------------|
 | `taskId` | Current task ID |
-| `config` | Task configuration from database (cookies, downloadPath, etc.) |
+| `config` | Task configuration from database (taskName, downloadPath, etc.) |
 | `storage` | Persistent storage for provider-internal data (cursors, caches) |
 | `downloadDir` | Global download directory path |
 | `locale` | Current app locale (e.g. "zh-CN") for localized messages |
@@ -240,11 +267,34 @@ export default createMyProvider;
 | `updateDownloadRecord(id, data)` | Update a download record |
 | `emitDownloadProgress(id, files)` | Emit download progress event |
 | `emitTaskProgress(processed, total)` | Emit task progress event |
+| `emitQrcodeUpdate(image)` | Push a refreshed QR code image (data URL) to the UI |
+| `emitQrcodeScanResult(result)` | Report QR scan progress/result (`scanned` / `succeeded` / `failed`) |
 | `hasSuccessfulDownloadRecord(id)` | Check if already downloaded |
 | `hasPostDownloadRecord(id)` | Check if download exists |
 | `addLog(level, msg)` | Add a log entry |
 | `fs` | File system utilities |
 | `path` | Path utilities |
+
+### QR Code Login
+
+A `cookies` config field with `"qrcode": true` lets the user log in by scanning
+a QR code instead of pasting cookies. The flow:
+
+1. The core calls `getQrcode(ctx)` — return the first code as a
+   `QrcodeResult` (`image` is a `data:image/...;base64,...` URL the UI shows directly).
+2. While the session runs, the provider reports progress with
+   `ctx.emitQrcodeScanResult(...)`:
+   `scanned` (scanned, awaiting in-app confirmation) →
+   `succeeded` (the login succeeded — the session's `BrowserContext` now holds
+   the login state; the `cookies` string in the result is informational) or `failed`.
+3. If the code expires, the provider generates a new one and pushes it with
+   `ctx.emitQrcodeUpdate(image)` — the UI replaces the displayed code.
+4. When the user dismisses the QR UI, the core calls `cancelQrcode(ctx)`; stop
+   polling and close any pages opened for the session.
+
+All four interfaces are optional capabilities of the provider pair:
+implement `getQrcode` / `cancelQrcode` on the provider and use the two
+`ProviderContext` callbacks above. `ctx.taskId` correlates the session.
 
 ### Browser Access
 
@@ -340,4 +390,19 @@ Storage is scoped to the current task and intended for provider-internal data (c
 
 | Field | Type | Description |
 |-------|------|-------------|
-| `[key: string]` | `unknown` | Any user-configured parameter (cookies, downloadPath, etc.) |
+| `[key: string]` | `unknown` | Any user-configured parameter (taskName, downloadPath, etc.) |
+
+### QrcodeResult
+
+| Field | Type | Description |
+|-------|------|-------------|
+| `success` | `true` | Operation succeeded |
+| `image` | `string` | QR code image as a data URL (`data:image/png;base64,...`) |
+
+### QrcodeScanResult
+
+| Field | Type | Description |
+|-------|------|-------------|
+| `status` | `QrcodeScanStatus` | `scanned` (awaiting confirmation) \| `succeeded` \| `failed` |
+| `cookies` | `string?` | Logged-in cookie string — informational; the login state itself lives in the session's `BrowserContext`. Only present when `status === 'succeeded'` |
+| `message` | `string?` | Error message — only present when `status === 'failed'` |
