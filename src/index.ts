@@ -158,6 +158,11 @@ export interface DownloadRequest {
   files: DownloadFileRequest[];
   /** Additional metadata stored with the record */
   dataJson?: Record<string, unknown>;
+  /**
+   * Outcome recorded when `files` is empty — e.g. a work with no downloadable
+   * media. Defaults to a failed "no download urls" record.
+   */
+  emptyOutcome?: { success: boolean; message: string };
 }
 
 /**
