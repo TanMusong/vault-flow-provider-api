@@ -400,11 +400,18 @@ export interface ProviderContext {
      */
     readFileSync(path: string): string;
     /**
-     * Synchronously write file contents.
+     * Synchronously write file contents (replaces the file).
      * @param path - File path
-     * @param data - Data to write
+     * @param data - Text or binary data to write
      */
-    writeFileSync(path: string, data: string): void;
+    writeFileSync(path: string, data: string | Uint8Array): void;
+    /**
+     * Synchronously append to a file. Lets callers stream large downloads to
+     * disk chunk by chunk instead of buffering whole files in memory.
+     * @param path - File path
+     * @param data - Text or binary data to append
+     */
+    appendFileSync(path: string, data: string | Uint8Array): void;
   };
 
   /** Path utilities */
