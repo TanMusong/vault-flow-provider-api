@@ -118,6 +118,94 @@ export interface DownloadData {
   dataJson: Record<string, unknown>;
 }
 
+// ─── Download API ───
+
+/**
+ * One downloadable file of a work. The core executes the actual transfer
+ * (providers never download files themselves).
+ */
+export interface DownloadFileRequest {
+  /** File type (video/image/text) */
+  type: MediaType;
+  /** Filename including extension */
+  filename: string;
+  /**
+   * Candidate source URLs, tried in order until one succeeds.
+   */
+  urls: string[];
+  /** Extra request headers sent with the download (Cookie, Referer, Origin, ...) */
+  headers?: Record<string, string>;
+  /** Absolute destination path of the file on disk */
+  savePath: string;
+}
+
+/**
+ * Batch download request for one work (post/item): all of its files at once.
+ * The core downloads them (bounded concurrency, fixed retries), writes the
+ * download record, and reports the outcome through the returned result and
+ * optional {@link ProviderContext.onDownloadEvent} events.
+ */
+export interface DownloadRequest {
+  /** Work/content identifier — also the download-record key */
+  postId: string;
+  /** Author display name (record metadata) */
+  author?: string;
+  /** Author's platform ID (record metadata) */
+  authorId?: string;
+  /** Content description or title (record metadata) */
+  desc?: string;
+  /** All files of this work */
+  files: DownloadFileRequest[];
+  /** Additional metadata stored with the record */
+  dataJson?: Record<string, unknown>;
+}
+
+/**
+ * Download lifecycle events surfaced to providers.
+ *
+ * - `start` — batch started
+ * - `end` — batch finished (all files settled)
+ * - `wait` — file queued, waiting for a download slot
+ * - `complete` — file downloaded successfully
+ * - `error` — file failed after all attempts
+ */
+export type DownloadEventType = 'start' | 'end' | 'wait' | 'complete' | 'error';
+
+/** A single download lifecycle event. */
+export interface DownloadEvent {
+  type: DownloadEventType;
+  /** Work/content identifier */
+  postId: string;
+  /** File the event refers to — absent on batch-level `start`/`end` */
+  filename?: string;
+  /** Bytes written (on `complete`) */
+  size?: number;
+  /** Failure message (on `error`) */
+  message?: string;
+}
+
+/** Per-file outcome of a batch download. */
+export interface DownloadFileResult {
+  filename: string;
+  /** True when the file was downloaded successfully */
+  success: boolean;
+  /** Bytes written to disk */
+  size: number;
+  /** The source URL that succeeded */
+  url?: string;
+  /** Failure message when `success` is false */
+  error?: string;
+}
+
+/** Result of a batch download. */
+export interface DownloadResult {
+  postId: string;
+  /** Per-file outcomes, in request order */
+  files: DownloadFileResult[];
+  /** True when every file succeeded */
+  success: boolean;
+}
+
 // ─── Provider Storage ───
 
 /**
@@ -316,24 +404,23 @@ export interface ProviderContext {
   saveConfig(config: TaskConfig): void;
 
   /**
-   * Add a download record.
-   * @param data - Download record data
+   * Download all files of one work. The core executes the transfers
+   * (bounded concurrency with a waiting queue, fixed retries/timeout) and
+   * manages the download record — providers never write download records
+   * themselves.
+   * @param request - Work metadata and its files (URLs, headers, save paths)
+   * @returns Per-file outcome summary
    */
-  addDownloadRecord(data: DownloadData): void;
+  download(request: DownloadRequest): Promise<DownloadResult>;
 
   /**
-   * Update an existing download record.
-   * @param postId - Content identifier
-   * @param data - Fields to update
+   * Subscribe to download lifecycle events (`start`/`end`/`wait`/`complete`/
+   * `error`) for logging or progress reporting. Optional — the promise result
+   * of {@link ProviderContext.download} is enough for control flow.
+   * @param handler - Event callback
+   * @returns Unsubscribe function
    */
-  updateDownloadRecord(postId: string, data: { state?: DownloadStatus; stateMessage?: string; files?: DownloadFile[] }): void;
-
-  /**
-   * Emit download progress event to UI.
-   * @param postId - Content identifier
-   * @param files - Current file states
-   */
-  emitDownloadProgress(postId: string, files: DownloadFile[]): void;
+  onDownloadEvent(handler: (event: DownloadEvent) => void): () => void;
 
   /**
    * Emit task progress event to UI.
